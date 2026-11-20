@@ -1,0 +1,35 @@
+CampusTask Google Sign-In + Password Reset patch
+
+Files to replace:
+- server.js                 -> project root
+- public/app.js             -> project public folder
+
+No package.json dependency changes are needed. index.html and styles.css stay unchanged.
+
+.env additions / checks (do not share these values):
+SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
+SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
+SUPABASE_SERVICE_ROLE_KEY=your-existing-server-only-secret-key
+
+Important:
+- SUPABASE_URL must be the project root URL. Do not append /rest/v1.
+- The publishable key is from Supabase Project Settings -> API Keys.
+- Keep SUPABASE_SERVICE_ROLE_KEY server-side only. Never put it in public/app.js or GitHub.
+- Keep .env out of GitHub.
+
+Supabase Dashboard:
+1. Authentication -> URL Configuration:
+   Site URL: http://localhost:3000
+   Redirect URLs: http://localhost:3000/auth/callback
+                   http://localhost:3000/reset-password
+   Add the actual deployed domain equivalents before hosting.
+2. Authentication -> Providers -> Google: enable Google and set the Google OAuth Client ID and Client Secret.
+3. The Google OAuth callback URI shown by Supabase must be added to the Google Cloud OAuth client's Authorized redirect URIs.
+4. For password-reset emails to arbitrary users, configure a custom SMTP provider in Supabase Authentication -> SMTP Settings. The built-in Supabase mail service is restricted and may not deliver to all recipients.
+
+After replacing files and saving .env:
+1. Stop the server with Ctrl+C.
+2. Run npm start.
+3. Test Google sign-in and password reset using an account you control.
+
+This patch keeps the existing CampusTask local account/session and job data model. Google users are added to the local CampusTask user list on first sign-in. Older email/password accounts are provisioned into Supabase Auth when a reset email is requested, so their reset can be handled by Supabase and synced back to CampusTask.

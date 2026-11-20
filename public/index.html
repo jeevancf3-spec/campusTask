@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#315d91">
+<meta name="description" content="CampusTask: Student marketplace for college tasks, assignment writing, notes preparation, and academic services.">
+<title>CampusTask — Your Campus Skills. Your Opportunities.</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/styles.css?v=ct-proposal-edit-v8">
+</head>
+<body>
+<div class="ambient ambient-one"></div>
+<div class="ambient ambient-two"></div>
+<header class="topbar">
+  <a class="brand" href="/" data-route="home">
+    <span class="brand-mark">C</span>
+    <span>campus<span class="brand-light">task</span></span>
+  </a>
+  <button class="mobile-menu-toggle" id="mobile-menu-btn" type="button" data-action="mobile-menu" aria-label="Open navigation menu" aria-expanded="false" aria-controls="primary-navigation">
+    <span></span><span></span><span></span>
+  </button>
+  <nav class="desktop-nav" id="primary-navigation">
+    <a href="/" data-route="home">Home</a>
+    <a href="/browse" data-route="browse">Explore work</a>
+    <a href="/dashboard" data-route="dashboard" class="auth-link">My Dashboard</a>
+    <a href="/messages" data-route="messages" class="auth-link">Messages</a>
+  </nav>
+  <div class="top-actions">
+    <button class="icon-button auth-link" data-action="notifications" aria-label="Notifications" title="Notifications">
+      <span class="bell-icon">🔔</span>
+      <span id="notification-dot" class="dot hidden"></span>
+    </button>
+    <button class="btn btn-ghost" data-action="login" id="login-btn">Log in</button>
+    <button class="btn btn-primary" data-action="register" id="signup-btn">Get started <span>↗</span></button>
+    <button class="avatar-button hidden" id="account-btn" data-action="account" title="My Account"></button>
+  </div>
+</header>
+<main id="app">
+  <section class="loading-screen">
+    <div class="spinner"></div>
+    <p>Preparing your campus workspace…</p>
+  </section>
+</main>
+<nav class="mobile-bottom-nav" aria-label="Mobile navigation">
+  <a href="/" data-route="home"><span>⌂</span><small>Home</small></a>
+  <a href="/browse" data-route="browse"><span>⌕</span><small>Explore</small></a>
+  <a href="/dashboard" data-route="dashboard" class="auth-link"><span>▦</span><small>Dashboard</small></a>
+  <a href="/messages" data-route="messages" class="auth-link"><span>✉</span><small>Messages</small></a>
+  <a href="/profile" data-route="profile" class="auth-link"><span>◉</span><small>Profile</small></a>
+</nav>
+<div id="modal-root"></div>
+<div id="toast-root" aria-live="polite"></div>
+<footer class="footer">
+  <div class="footer-inner">
+    <div>
+      <a class="brand" href="/" data-route="home">
+        <span class="brand-mark">C</span>
+        <span>campus<span class="brand-light">task</span></span>
+      </a>
+      <p>Built for campus communities. Designed for student opportunities.</p>
+    </div>
+    <div class="footer-links">
+      <a href="/browse" data-route="browse">Explore Work</a>
+      <a href="#privacy">Privacy</a>
+      <a href="#terms">Terms</a>
+      <a href="#guidelines">Community Guidelines</a>
+    </div>
+    <small>© <span id="year"></span> CampusTask. Student services marketplace.</small>
+  </div>
+</footer>
+<script src="/app.js?v=ct-proposal-edit-v8"></script>
+</body>
+</html>
