@@ -1881,6 +1881,13 @@ document.addEventListener("submit", async e => {
       const b = formObject(form);
       const register = location.pathname === "/register";
       const d = await api(register ? "/api/auth/register" : "/api/auth/login", { method: "POST", body: b });
+      if (register && d.verificationRequired) {
+        form.reset();
+        toast(d.message || "Check your email and verify your account before logging in.");
+        go("login");
+        return;
+      }
+      if (!d.user) throw new Error("Authentication did not return a CampusTask profile. Please try again.");
       state.user = d.user;
       toast(register ? "Welcome to CampusTask!" : "Welcome back!");
       go(profileIsComplete(state.user) ? "dashboard" : "profile-setup");
@@ -2020,7 +2027,7 @@ document.addEventListener("keydown", e => {
       const d = await api("/api/auth/supabase-session", { method: "POST", body: { accessToken } });
       state.user = d.user;
       history.replaceState({}, "", profileIsComplete(state.user) ? "/dashboard" : "/profile-setup");
-      toast("Google sign-in successful.");
+      toast(authType === "signup" ? "Email verified. Welcome to CampusTask!" : "Sign-in successful.");
     }
 
     const d = await api("/api/me");

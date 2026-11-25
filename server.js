@@ -19,6 +19,8 @@ if (fs.existsSync(ENV_FILE)) {
 const PUBLIC_SIGNUP_ENABLED = String(process.env.ALLOW_PUBLIC_SIGNUP || "true").toLowerCase() !== "false";
 
 const app = express();
+// Render and other reverse proxies terminate HTTPS before forwarding requests.
+app.set("trust proxy", 1);
 const PORT = process.env.PORT || 3000;
 const ROOT = __dirname;
 const DATA_DIR = path.join(ROOT, "data");
@@ -193,33 +195,49 @@ async function verifySupabaseAccessToken(accessToken) {
 app.get("/api/auth/config", (_, res) => {
   res.json({ url: SUPABASE_AUTH_URL, publishableKey: SUPABASE_PUBLISHABLE_KEY });
 });
+async function startCampusTaskSession(req, res, authUser, options = {}) {
+  const email = String(authUser.email || "").toLowerCase().trim();
+  if (!email) throw new Error("Supabase did not return a verified email address.");
+  // Do not create an application account until Supabase has issued a valid access token.
+  let user = db.users.find(u => String(u.email || "").toLowerCase() === email);
+  const meta = authUser.user_metadata || {};
+  if (!user) {
+    const name = String(meta.full_name || meta.name || meta.display_name || email.split("@")[0]).trim().slice(0, 100);
+    user = {
+      id: id("usr"), name, email,
+      passwordHash: await bcrypt.hash(crypto.randomBytes(32).toString("hex"), 12),
+      location: String(meta.location || "").trim(), state: String(meta.state || "").trim(),
+      district: String(meta.district || "").trim(), college: String(meta.college || "Not added").trim(),
+      course: String(meta.course || "Not added").trim(), department: String(meta.department || "").trim(),
+      semester: String(meta.semester || "").trim(),
+      skills: String(meta.skills || "").split(",").map(x => x.trim()).filter(Boolean).slice(0, 30),
+      bio: "", avatar: meta.avatar_url || "", role: "student", createdAt: now(),
+      isSuspended: false, authProvider: options.provider || "email", profileCompleted: false
+    };
+    db.users.push(user);
+    save();
+  } else {
+    // Link an older local profile only after the user proves control of this email.
+    user.authProvider = options.provider || user.authProvider || "email";
+    user.passwordHash = await bcrypt.hash(crypto.randomBytes(32).toString("hex"), 12);
+    if (user.profileCompleted === undefined) user.profileCompleted = !!(user.name && user.name.trim().length >= 2 && user.college && user.college !== "Not added" && user.college.trim() && user.location && user.location.trim());
+    save();
+  }
+  if (user.isSuspended) throw new Error("This account is suspended. Contact support.");
+  await new Promise((resolve, reject) => {
+    req.session.regenerate(err => {
+      if (err) return reject(new Error("Could not start your login session."));
+      req.session.userId = user.id;
+      req.session.save(saveErr => saveErr ? reject(new Error("Could not save your login session.")) : resolve());
+    });
+  });
+  return safeUser(user);
+}
 app.post("/api/auth/supabase-session", async (req, res) => {
   try {
     const authUser = await verifySupabaseAccessToken(String(req.body.accessToken || ""));
-    const email = String(authUser.email).toLowerCase().trim();
-    let user = db.users.find(u => u.email === email);
-    if (!user) {
-      const meta = authUser.user_metadata || {};
-      const name = String(meta.full_name || meta.name || meta.display_name || email.split("@")[0]).trim().slice(0, 100);
-      user = {
-        id: id("usr"), name, email,
-        passwordHash: await bcrypt.hash(crypto.randomBytes(32).toString("hex"), 12),
-        location: "", state: "", district: "", college: "Not added", course: "Not added",
-        department: "", semester: "", skills: [], bio: "", avatar: meta.avatar_url || "",
-        role: "student", createdAt: now(), isSuspended: false, authProvider: "google", profileCompleted: false
-      };
-      db.users.push(user); save();
-    }
-    if (user.isSuspended) return res.status(403).json({ error: "This account is suspended. Contact support." });
-    if (user.profileCompleted === undefined) user.profileCompleted = !!(user.name && user.name.trim().length >= 2 && user.college && user.college !== "Not added" && user.college.trim() && user.location && user.location.trim());
-    req.session.regenerate(err => {
-      if (err) return res.status(500).json({ error: "Could not start your Google login session." });
-      req.session.userId = user.id;
-      req.session.save(saveErr => {
-        if (saveErr) return res.status(500).json({ error: "Could not save your Google login session." });
-        res.json({ user: safeUser(user) });
-      });
-    });
+    const user = await startCampusTaskSession(req, res, authUser, { provider: authUser.app_metadata?.provider || "email" });
+    res.json({ user });
   } catch (error) { res.status(401).json({ error: error.message }); }
 });
 app.post("/api/auth/supabase-password-sync", async (req, res) => {
@@ -240,45 +258,71 @@ app.get("/api/me", (req, res) => res.json({ user: safeUser(currentUser(req)), se
 app.post("/api/auth/register", async (req, res) => {
   if (!PUBLIC_SIGNUP_ENABLED) return res.status(403).json({ error: "Public sign-up is temporarily disabled while CampusTask is in testing." });
   const { name, email, password, location, state, district, college, course, department, semester, skills } = req.body || {};
-  if (!name || !email || !password || !college || !course) return res.status(400).json({ error: "Name, email, password, college, and course are required." });
+  const cleanEmail = String(email || "").toLowerCase().trim();
+  if (!name || !cleanEmail || !password || !college || !course) return res.status(400).json({ error: "Name, email, password, college, and course are required." });
   if (String(name).trim().length < 2) return res.status(400).json({ error: "Please enter your full name." });
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email))) return res.status(400).json({ error: "Enter a valid email address." });
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) return res.status(400).json({ error: "Enter a valid email address." });
   if (String(password).length < 8) return res.status(400).json({ error: "Password must be at least 8 characters." });
-  if (db.users.some(u => u.email.toLowerCase() === String(email).toLowerCase())) return res.status(409).json({ error: "An account with this email already exists." });
-  const user = {
-    id: id("usr"), name: String(name).trim(), email: String(email).toLowerCase().trim(),
-    passwordHash: await bcrypt.hash(String(password), 12), location: String(location || "").trim(),
-    state: String(state || "").trim(), district: String(district || "").trim(),
-    college: String(college).trim(), course: String(course).trim(), department: String(department || "").trim(),
-    semester: String(semester || "").trim(), skills: String(skills || "").split(",").map(s => s.trim()).filter(Boolean).slice(0, 30),
-    bio: "", avatar: "", role: "student", createdAt: now(), isSuspended: false, profileCompleted: false
-  };
-  db.users.push(user); save();
-  // Start a fresh session so accounts do not inherit the previous browser session.
-  req.session.regenerate(err => {
-    if (err) return res.status(500).json({ error: "Could not start your account session. Please try again." });
-    req.session.userId = user.id;
-    req.session.save(saveErr => {
-      if (saveErr) return res.status(500).json({ error: "Could not save your account session. Please try again." });
-      res.status(201).json({ user: safeUser(user) });
+  if (!SUPABASE_AUTH_URL || !SUPABASE_PUBLISHABLE_KEY) return res.status(503).json({ error: "Email sign-up is unavailable because Supabase Auth is not configured. Please contact the site administrator." });
+  try {
+    const origin = `${req.protocol}://${req.get("host")}`;
+    const redirect = `${origin}/auth/callback`;
+    const response = await fetch(`${SUPABASE_AUTH_URL}/auth/v1/signup?redirect_to=${encodeURIComponent(redirect)}`, {
+      method: "POST",
+      headers: { apikey: SUPABASE_PUBLISHABLE_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: cleanEmail,
+        password: String(password),
+        data: {
+          full_name: String(name).trim().slice(0, 100),
+          location: String(location || "").trim(), state: String(state || "").trim(),
+          district: String(district || "").trim(), college: String(college).trim(),
+          course: String(course).trim(), department: String(department || "").trim(),
+          semester: String(semester || "").trim(), skills: String(skills || "")
+        }
+      })
     });
-  });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const message = result.msg || result.message || result.error_description || result.error || "Supabase could not create this account.";
+      if (/already registered|already exists|user already/i.test(String(message))) return res.status(409).json({ error: "An account may already exist for this email. Try logging in or use Forgot password." });
+      return res.status(response.status >= 500 ? 502 : 400).json({ error: String(message) });
+    }
+    // With Confirm email enabled, Supabase returns no access token until the inbox link is used.
+    if (!result.access_token) {
+      return res.status(202).json({ verificationRequired: true, message: "Account request received. Check your email inbox (and Spam) and verify your email before logging in." });
+    }
+    const authUser = result.user || await verifySupabaseAccessToken(result.access_token);
+    const user = await startCampusTaskSession(req, res, authUser, { provider: "email" });
+    res.status(201).json({ user });
+  } catch (error) {
+    console.error("Supabase email signup failed:", error.message);
+    res.status(502).json({ error: error.message || "Could not create your account. Please try again." });
+  }
 });
 app.post("/api/auth/login", async (req, res) => {
   const email = String(req.body.email || "").toLowerCase().trim();
-  const user = db.users.find(u => u.email === email);
-  if (!user || !(await bcrypt.compare(String(req.body.password || ""), user.passwordHash))) return res.status(401).json({ error: "Email or password is incorrect." });
-  if (user.isSuspended) return res.status(403).json({ error: "This account is suspended. Contact support." });
-  if (user.profileCompleted === undefined) user.profileCompleted = !!(user.name && user.name.trim().length >= 2 && user.college && user.college !== "Not added" && user.college.trim() && user.location && user.location.trim());
-  // Regenerate on login to prevent stale identity/session state when switching accounts.
-  req.session.regenerate(err => {
-    if (err) return res.status(500).json({ error: "Could not start your login session. Please try again." });
-    req.session.userId = user.id;
-    req.session.save(saveErr => {
-      if (saveErr) return res.status(500).json({ error: "Could not save your login session. Please try again." });
-      res.json({ user: safeUser(user) });
+  const password = String(req.body.password || "");
+  if (!email || !password) return res.status(400).json({ error: "Enter your email and password." });
+  if (!SUPABASE_AUTH_URL || !SUPABASE_PUBLISHABLE_KEY) return res.status(503).json({ error: "Login is unavailable because Supabase Auth is not configured." });
+  try {
+    const response = await fetch(`${SUPABASE_AUTH_URL}/auth/v1/token?grant_type=password`, {
+      method: "POST",
+      headers: { apikey: SUPABASE_PUBLISHABLE_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password })
     });
-  });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.access_token) {
+      const message = String(result.msg || result.message || result.error_description || result.error || "Email or password is incorrect.");
+      if (/email not confirmed|email_not_confirmed|confirm your email/i.test(message)) return res.status(401).json({ error: "Please verify your email from the confirmation link before logging in." });
+      return res.status(401).json({ error: "Email or password is incorrect. If this is an older CampusTask account, create/verify it again using the same email first." });
+    }
+    const authUser = result.user || await verifySupabaseAccessToken(result.access_token);
+    const user = await startCampusTaskSession(req, res, authUser, { provider: "email" });
+    res.json({ user });
+  } catch (error) {
+    res.status(502).json({ error: error.message || "Could not sign in. Please try again." });
+  }
 });
 app.post("/api/auth/logout", (req, res) => req.session.destroy(() => res.json({ ok: true })));
 app.post("/api/auth/forgot-password", async (req, res) => {
@@ -287,27 +331,12 @@ app.post("/api/auth/forgot-password", async (req, res) => {
   const user = db.users.find(u => u.email === email);
   // Keep the response generic so the endpoint does not disclose whether an account exists.
   if (!user) return res.json({ message: "If a CampusTask account exists for that email, a reset link will be sent." });
-  if (!SUPABASE_AUTH_URL || !SUPABASE_PUBLISHABLE_KEY || !SUPABASE_SERVICE_KEY) {
-    return res.status(503).json({ error: "Password-reset email is not configured. Add the Supabase URL, publishable key, and service-role key to the server .env file." });
+  if (!SUPABASE_AUTH_URL || !SUPABASE_PUBLISHABLE_KEY) {
+    return res.status(503).json({ error: "Password-reset email is not configured. Add the Supabase URL and publishable key to the server environment." });
   }
   try {
-    const adminHeaders = { apikey: SUPABASE_SERVICE_KEY, Authorization: `Bearer ${SUPABASE_SERVICE_KEY}`, "Content-Type": "application/json" };
-    // Ensure older CampusTask accounts also have a Supabase Auth identity before requesting recovery.
-    const create = await fetch(`${SUPABASE_AUTH_URL}/auth/v1/admin/users`, {
-      method: "POST", headers: adminHeaders,
-      body: JSON.stringify({
-        email, password: crypto.randomBytes(32).toString("hex"), email_confirm: true,
-        user_metadata: { full_name: user.name, campustask_legacy_account: true }
-      })
-    });
-    if (!create.ok) {
-      const detail = await create.json().catch(() => ({}));
-      const msg = String(detail.msg || detail.message || detail.error || "");
-      if (create.status !== 422 && !/already|exists|registered|duplicate/i.test(msg)) {
-        console.error("Supabase Auth user provisioning failed:", create.status, msg);
-        return res.status(502).json({ error: "Could not prepare the password reset. Check Supabase Auth settings and server logs." });
-      }
-    }
+    // Never create or auto-confirm an Auth identity during password recovery.
+    // Only users who completed Supabase email verification can receive a reset link.
     const recovery = await fetch(`${SUPABASE_AUTH_URL}/auth/v1/recover`, {
       method: "POST",
       headers: { apikey: SUPABASE_PUBLISHABLE_KEY, "Content-Type": "application/json" },
